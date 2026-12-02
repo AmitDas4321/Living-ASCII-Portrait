@@ -1,0 +1,13 @@
+{
+  "name": "living-ascii-portrait",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Living ASCII Portrait generator with AI face & eye landmark detection",
+  "scripts": {
+    "generate": "node generate-portrait.js"
+  },
+  "dependencies": {
+    "@tensorflow/tfjs": "^4.22.0",
+    "@vladmandic/human": "^3.3.2"
+  }
+}
