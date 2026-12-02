@@ -1180,6 +1180,7 @@
     function removeUnlockListeners() {
       window.removeEventListener('pointerdown', unlockOnGesture, true);
       window.removeEventListener('touchstart', unlockOnGesture, true);
+      window.removeEventListener('touchend', unlockOnGesture, true);
       window.removeEventListener('click', unlockOnGesture, true);
       window.removeEventListener('keydown', unlockOnGesture, true);
     }
@@ -1195,8 +1196,11 @@
           setBtnState('playing');
           removeUnlockListeners();
         }).catch(() => {
-          // Browser blocked unmuted autoplay; wait for first user gesture
-          setBtnState('waiting');
+          // Browser blocked unmuted autoplay: start muted immediately so stream buffers in sync,
+          // then unmute automatically on the first user interaction anywhere on the page
+          audio.muted = true;
+          audio.play().catch(() => {});
+          setBtnState('muted');
         });
       } else {
         fadeVolumeIn();
@@ -1212,6 +1216,7 @@
 
     window.addEventListener('pointerdown', unlockOnGesture, true);
     window.addEventListener('touchstart', unlockOnGesture, true);
+    window.addEventListener('touchend', unlockOnGesture, true);
     window.addEventListener('click', unlockOnGesture, true);
     window.addEventListener('keydown', unlockOnGesture, true);
 
