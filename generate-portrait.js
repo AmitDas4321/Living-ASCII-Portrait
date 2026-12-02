@@ -14,6 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { pathToFileURL, fileURLToPath } = require('url');
 
 const INPUT_FILE = process.argv[2] || path.join(__dirname, 'source.png');
 const OUTPUT_FILE = process.argv[3] || path.join(__dirname, 'portrait-data.js');
@@ -178,9 +179,128 @@ function isSkinRGB(r, g, b) {
 }
 
 // ============================================================================
+// AI Face & Eye Landmark Detector (MediaPipe BlazeFace + FaceMesh 468 + Iris)
+// ============================================================================
+async function detectFaceAndEyesML(imgW, imgH, rgba) {
+  const humanPath = path.join(__dirname, 'node_modules', '@vladmandic', 'human', 'dist', 'human.node-wasm.js');
+  const modelsPath = path.join(__dirname, 'node_modules', '@vladmandic', 'human', 'models');
+  const wasmPath = path.join(__dirname, 'node_modules', '@tensorflow', 'tfjs-backend-wasm', 'dist');
+  if (!fs.existsSync(humanPath) || !fs.existsSync(modelsPath) || !fs.existsSync(wasmPath)) {
+    return null;
+  }
+
+  // Shim file:// fetch so Node.js loads bundled local .json/.bin/.wasm models offline
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const s = typeof url === 'string' ? url : url.href;
+    if (s && s.startsWith('file://')) {
+      const buf = fs.readFileSync(fileURLToPath(s));
+      return new Response(buf, { status: 200 });
+    }
+    return origFetch(url, opts);
+  };
+
+  try {
+    const Human = require(humanPath).default;
+    const human = new Human({
+      backend: 'wasm',
+      wasmPath: pathToFileURL(wasmPath).href + '/',
+      modelBasePath: pathToFileURL(modelsPath).href + '/',
+      debug: false,
+      face: {
+        enabled: true,
+        detector: { enabled: true, maxDetected: 1, minConfidence: 0.2, return: false },
+        mesh: { enabled: true },
+        iris: { enabled: true },
+        description: { enabled: false },
+        emotion: { enabled: false },
+        antispoof: { enabled: false },
+        liveness: { enabled: false },
+      },
+      body: { enabled: false },
+      hand: { enabled: false },
+      object: { enabled: false },
+      gesture: { enabled: false },
+      segmentation: { enabled: false },
+    });
+
+    await human.load();
+
+    // Build RGB buffer (composite transparent pixels onto neutral dark gray for clean face detection)
+    const rgb = new Uint8Array(imgW * imgH * 3);
+    for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
+      const a = rgba[i + 3] / 255;
+      rgb[j]     = Math.round(rgba[i] * a + 18 * (1 - a));
+      rgb[j + 1] = Math.round(rgba[i + 1] * a + 18 * (1 - a));
+      rgb[j + 2] = Math.round(rgba[i + 2] * a + 18 * (1 - a));
+    }
+
+    const tensor = human.tf.tensor3d(rgb, [imgH, imgW, 3], 'int32');
+    const res = await human.detect(tensor);
+    human.tf.dispose(tensor);
+
+    if (!res.face || res.face.length === 0) return null;
+    const face = res.face[0];
+    const [bx, by, bw, bh] = face.box;
+    const ann = face.annotations || {};
+
+    function eyeStats(upper, lower, iris) {
+      const pts = [...(upper || []), ...(lower || [])];
+      if (pts.length < 4) return null;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      let sx = 0, sy = 0;
+      for (const p of pts) {
+        if (p[0] < minX) minX = p[0];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[1] > maxY) maxY = p[1];
+        sx += p[0];
+        sy += p[1];
+      }
+      // Prefer iris center if available, blended gently with eyelid contour center
+      let cx = (minX + maxX) * 0.5;
+      let cy = (minY + maxY) * 0.5;
+      if (iris && iris.length > 0) {
+        cx = cx * 0.45 + iris[0][0] * 0.55;
+        cy = cy * 0.45 + iris[0][1] * 0.55;
+      }
+      const rx = Math.max(6.0, (maxX - minX) * 0.56);
+      const ry = Math.max(4.6, (maxY - minY) * 0.72);
+      return { x: cx, y: cy, rx, ry };
+    }
+
+    const eyeA = eyeStats(ann.leftEyeUpper0, ann.leftEyeLower0, ann.leftEyeIris);
+    const eyeB = eyeStats(ann.rightEyeUpper0, ann.rightEyeLower0, ann.rightEyeIris);
+    if (!eyeA || !eyeB) return null;
+
+    // Sort by image X so leftEye is ALWAYS viewer's left and rightEye is ALWAYS viewer's right
+    const [leftEye, rightEye] = eyeA.x <= eyeB.x ? [eyeA, eyeB] : [eyeB, eyeA];
+
+    return {
+      faceCxPx: bx + bw * 0.5,
+      faceCyPx: by + bh * 0.5,
+      faceRxPx: Math.max(14, bw * 0.5),
+      faceRyPx: Math.max(18, bh * 0.5),
+      leftEyePx: { x: leftEye.x, y: leftEye.y },
+      rightEyePx: { x: rightEye.x, y: rightEye.y },
+      leftEyeRx: leftEye.rx,
+      leftEyeRy: leftEye.ry,
+      rightEyeRx: rightEye.rx,
+      rightEyeRy: rightEye.ry,
+      confidence: face.boxScore || face.score || 1,
+    };
+  } catch (err) {
+    console.warn(`ML face detection skipped (${err.message}); using heuristic fallback.`);
+    return null;
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+// ============================================================================
 // Main Portrait Data Generation
 // ============================================================================
-function generate() {
+async function generate() {
   if (!fs.existsSync(INPUT_FILE)) {
     console.error(`Error: Input image not found at ${INPUT_FILE}`);
     process.exit(1);
@@ -459,8 +579,27 @@ function generate() {
   }
 
   const iodPx = Math.max(12, Math.hypot(rightEyePx.x - leftEyePx.x, rightEyePx.y - leftEyePx.y));
-  const eyeRxPx = Math.max(6.5, iodPx * 0.27);
-  const eyeRyPx = Math.max(4.8, iodPx * 0.14);
+  let leftEyeRx = Math.max(6.5, iodPx * 0.27);
+  let leftEyeRy = Math.max(4.8, iodPx * 0.14);
+  let rightEyeRx = leftEyeRx;
+  let rightEyeRy = leftEyeRy;
+  let detectorUsed = 'heuristic';
+
+  // Prefer AI MediaPipe FaceMesh + Iris landmarks (works across any pose, crop, lighting, or skin tone)
+  const ml = await detectFaceAndEyesML(imgW, imgH, rgba);
+  if (ml) {
+    faceCxPx = ml.faceCxPx;
+    faceCyPx = ml.faceCyPx;
+    faceRxPx = ml.faceRxPx;
+    faceRyPx = ml.faceRyPx;
+    leftEyePx = ml.leftEyePx;
+    rightEyePx = ml.rightEyePx;
+    leftEyeRx = ml.leftEyeRx;
+    leftEyeRy = ml.leftEyeRy;
+    rightEyeRx = ml.rightEyeRx;
+    rightEyeRy = ml.rightEyeRy;
+    detectorUsed = `AI MediaPipe FaceMesh + Iris (conf=${ml.confidence.toFixed(2)})`;
+  }
 
   // 2. Compute grid dimensions & virtual portrait dimensions
   const srcW = SRC_W;
@@ -551,10 +690,10 @@ function generate() {
       let vInt = 0;
 
       // Check left & right eyes first
-      const ldu = (px - leftEyePx.x) / eyeRxPx;
-      const ldv = (py - leftEyePx.y) / eyeRyPx;
-      const rdu = (px - rightEyePx.x) / eyeRxPx;
-      const rdv = (py - rightEyePx.y) / eyeRyPx;
+      const ldu = (px - leftEyePx.x) / leftEyeRx;
+      const ldv = (py - leftEyePx.y) / leftEyeRy;
+      const rdu = (px - rightEyePx.x) / rightEyeRx;
+      const rdv = (py - rightEyePx.y) / rightEyeRy;
 
       const fdx = (px - faceCxPx) / (faceRxPx * 1.15);
       const fdy = (py - faceCyPx) / (faceRyPx * 1.18);
@@ -637,6 +776,7 @@ function generate() {
   const regCounts = {};
   for (const c of cells) regCounts[c[4]] = (regCounts[c[4]] || 0) + 1;
   console.log(`Generated: ${OUTPUT_FILE}`);
+  console.log(`Detector: ${detectorUsed}`);
   console.log(`Source PNG: ${imgW}x${imgH} (alphaCutout=${hasAlphaCutout})`);
   console.log(`Grid: ${cols}x${rows} -> ${cells.length} active ASCII cells`);
   console.log(`Face center: [${portraitData.faceCenter.join(', ')}]`);
@@ -644,4 +784,7 @@ function generate() {
   console.log(`Regions: hair=${regCounts[1] || 0}, face=${regCounts[2] || 0}, eyeL=${regCounts[3] || 0}, eyeR=${regCounts[4] || 0}, hand=${regCounts[6] || 0}, body=${regCounts[7] || 0}`);
 }
 
-generate();
+generate().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
