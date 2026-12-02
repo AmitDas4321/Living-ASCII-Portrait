@@ -1145,5 +1145,121 @@
     cursor.onMove(cx, cy);
   }
 
+  // =========================================================================
+  // 6. BACKGROUND HLS AUDIO (audio/playlist.m3u8 with autoplay + tap unlock)
+  // =========================================================================
+  (function initBackgroundAudio() {
+    const audio = document.getElementById('bg-audio');
+    const toggleBtn = document.getElementById('sound-toggle');
+    if (!audio) return;
+
+    const AUDIO_SRC = 'audio/playlist.m3u8';
+    const TARGET_VOL = 0.85;
+    let userMuted = false;
+    let fadeRaf = 0;
+
+    function setBtnState(state) {
+      if (toggleBtn) toggleBtn.dataset.state = state;
+    }
+
+    function fadeVolumeIn() {
+      cancelAnimationFrame(fadeRaf);
+      const startVol = audio.volume;
+      const t0 = performance.now();
+      const dur = 800;
+      function step(now) {
+        const p = clamp((now - t0) / dur, 0, 1);
+        audio.volume = startVol + (TARGET_VOL - startVol) * p;
+        if (p < 1 && !audio.paused && !audio.muted) {
+          fadeRaf = requestAnimationFrame(step);
+        }
+      }
+      fadeRaf = requestAnimationFrame(step);
+    }
+
+    function removeUnlockListeners() {
+      window.removeEventListener('pointerdown', unlockOnGesture, true);
+      window.removeEventListener('touchstart', unlockOnGesture, true);
+      window.removeEventListener('click', unlockOnGesture, true);
+      window.removeEventListener('keydown', unlockOnGesture, true);
+    }
+
+    function tryPlay() {
+      if (userMuted) return;
+      audio.muted = false;
+      if (audio.paused) audio.volume = 0;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.then(() => {
+          fadeVolumeIn();
+          setBtnState('playing');
+          removeUnlockListeners();
+        }).catch(() => {
+          // Browser blocked unmuted autoplay; wait for first user gesture
+          setBtnState('waiting');
+        });
+      } else {
+        fadeVolumeIn();
+        setBtnState('playing');
+        removeUnlockListeners();
+      }
+    }
+
+    function unlockOnGesture(e) {
+      if (toggleBtn && toggleBtn.contains(e.target)) return;
+      tryPlay();
+    }
+
+    window.addEventListener('pointerdown', unlockOnGesture, true);
+    window.addEventListener('touchstart', unlockOnGesture, true);
+    window.addEventListener('click', unlockOnGesture, true);
+    window.addEventListener('keydown', unlockOnGesture, true);
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      toggleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (audio.paused || audio.muted) {
+          userMuted = false;
+          tryPlay();
+        } else {
+          userMuted = true;
+          cancelAnimationFrame(fadeRaf);
+          audio.pause();
+          setBtnState('muted');
+        }
+      });
+    }
+
+    // Attach HLS stream (hls.js for Chrome/Firefox/Edge/Android, native for Safari/iOS)
+    if (window.Hls && window.Hls.isSupported()) {
+      const hls = new window.Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+      });
+      hls.loadSource(AUDIO_SRC);
+      hls.attachMedia(audio);
+      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        tryPlay();
+      });
+      hls.on(window.Hls.Events.ERROR, (_, data) => {
+        if (data && data.fatal) {
+          if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
+          } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          }
+        }
+      });
+    } else if (audio.canPlayType('application/vnd.apple.mpegurl')) {
+      audio.src = AUDIO_SRC;
+      audio.addEventListener('loadedmetadata', () => tryPlay(), { once: true });
+      tryPlay();
+    } else {
+      audio.src = AUDIO_SRC;
+      tryPlay();
+    }
+  })();
+
   requestAnimationFrame(renderFrame);
 })();
