@@ -1,2 +1,12 @@
 node_modules/
-/source.png
+
+# Ignore all images in root directory only (images inside public/ are still tracked)
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
+/*.gif
+/*.bmp
+/*.svg
+/*.ico
+/*.avif
