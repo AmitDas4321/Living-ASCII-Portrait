@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <b>Materialize. Breathe. Interact. ✨</b>
+  <b>Open. Listen. Materialize. Breathe. ✨</b>
 </p>
 
 <h1 align="center">Living ASCII Portrait</h1>
@@ -13,7 +13,7 @@
 <p align="center">
   <a href="#"><img src="https://img.shields.io/badge/Status-Active-success?style=for-the-badge"></a>
   <a href="#"><img src="https://img.shields.io/badge/Performance-60%20FPS-blue?style=for-the-badge"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Dependencies-Zero-orange?style=for-the-badge"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Eye%20Detection-AI%20MediaPipe-purple?style=for-the-badge"></a>
 </p>
 
 <p align="center">
@@ -25,15 +25,22 @@
 
 ## 🚀 Overview
 
-**Living ASCII Portrait** is an interactive, real-time HTML5 Canvas experience that transforms any portrait image into a living monochrome ASCII artwork.
+**Living ASCII Portrait** is an interactive, real-time HTML5 Canvas experience that transforms any portrait image into a living monochrome ASCII artwork paired with synchronized HLS background music.
 
-Built with zero external libraries, the portrait materializes character-by-character from top to bottom, performs a smooth cinematic zoom toward the face, and comes alive with realistic blinking, eye-tracking, flowing hair physics, subtle breathing motion, and interactive cursor ripples.
+Visitors are greeted with a sleek monochrome **3D Envelope intro**—opening it starts the music seamlessly and triggers the ASCII portrait to materialize character-by-character from top to bottom, zoom smoothly toward the face, and come alive with realistic blinking, eye-tracking, flowing hair physics, subtle breathing motion, and interactive cursor/touch ripples.
 
-It also includes a built-in zero-dependency Node.js generator (`generate-portrait.js`) so you can swap in your own `source.png` and regenerate `portrait-data.js` in seconds.
+It includes an offline AI-powered Node.js generator (`generate-portrait.js`) using **Google MediaPipe BlazeFace + 468-point FaceMesh + Iris** (`@vladmandic/human` on WASM) so you can drop in any `source.png`—full-body, half-body, or close-up—and get pixel-accurate eye detection automatically.
 
 ---
 
 ## ✨ Features
+
+### ✉️ Interactive 3D Envelope & HLS Audio
+
+- Monochrome 3D Animated Envelope Intro with Wax Seal & Rising Letter Note
+- Synchronized HLS Audio Streaming (`audio/playlist.m3u8` via `hls.js` + Native Safari/iOS HLS)
+- Instant Unmuted Playback on Envelope Open with Smooth Volume Fade-In & Seamless Looping
+- Minimal Discreet Corner Mute/Unmute Toggle
 
 ### 🎬 Cinematic Timeline
 
@@ -43,11 +50,12 @@ It also includes a built-in zero-dependency Node.js generator (`generate-portrai
 - Smooth Cinematic Face Zoom (7–10.4s)
 - Continuous Living Micro-Breathing Drift
 
-### 👁️ Realistic Living Eyes
+### 👁️ AI-Detected Realistic Living Eyes
 
-- Natural Irregular Blinking & Occasional Double-Blinks
-- Smooth Cursor-Tracked Eye Gaze
-- Calm Idle Micro-Saccades When Cursor Is Inactive
+- Offline AI 468-Landmark MediaPipe FaceMesh + Iris Detection (Works Across Any Crop, Pose, Lighting, or Skin Tone)
+- Automatic Heuristic Fallback if ML Packages Are Not Installed
+- Natural Irregular Blinking with Curved Almond Eyelid Sweep & Double-Blinks
+- Smooth Cursor-Tracked Eye Gaze & Calm Idle Micro-Saccades
 - Delicate Silver-White Specular Catchlight Shimmer
 
 ### 🌬️ Flowing Hair & Living Motion
@@ -57,29 +65,29 @@ It also includes a built-in zero-dependency Node.js generator (`generate-portrai
 - Independent Subtle Breathing for Face, Hands & Body
 - Gentle ASCII Highlight Flicker & Silver Bloom Glow
 
-### 🖱️ Interactive Cursor Physics
+### 🖱️ Interactive Cursor & Touch Physics
 
-- Smooth Spring-Damper Character Parting Around Cursor
+- Smooth Spring-Damper Character Parting Around Cursor / Touch
 - Directional Air-Current Wake on Hair Strands
 - Expanding Concentric ASCII Ripples on Glide & Click
 - Identity-Preserving Clamping on Eyes & Face
 
-### ⚡ Performance & Tooling
+### 📱 Responsive Desktop & Mobile Framing
 
-- Zero-GC Typed Array Engine for Crisp 60 FPS Rendering
-- Retina / High-DPI Canvas Scaling & Frustum Culling
-- Zero-Dependency Node.js PNG-to-ASCII Generator (`generate-portrait.js`)
-- Responsive Full-Screen Framing Across Desktop & Mobile
+- Automatic Active Subject Bounding-Box Framing (Adapts to Any Source Image)
+- Full-Width Centered, Bottom-Anchored Mobile View (`100dvh` Safe-Area Aware)
+- Zero-GC Typed Array Engine for Crisp 60 FPS Retina Rendering
+- Ready-to-Deploy `vercel.json` with Proper HLS MIME & Cache Headers
 
 ---
 
 ## 🧠 How It Works
 
-1. Provide any 8-bit PNG portrait saved as `source.png` (transparent cutout works best).
-2. Run `node generate-portrait.js` to decode the PNG, detect face/eye/hair/body regions, and generate `portrait-data.js`.
-3. Open `index.html` in your browser or with VS Code Live Server.
-4. Watch the ASCII characters rain down and lock into your portrait.
-5. Move or click your cursor across the canvas to interact with the ASCII field and watch the eyes follow you.
+1. Place any 8-bit PNG portrait saved as `source.png` in the project root (transparent cutout works best).
+2. Run `npm install` once, then run `node generate-portrait.js` (or `npm run generate`) to decode the PNG, run AI MediaPipe FaceMesh + Iris detection for exact face & eye landmarks, and generate `portrait-data.js`.
+3. Serve the folder locally (e.g., `npx serve .` or VS Code Live Server) and open it in your browser.
+4. Tap/click the 3D envelope to start the background music and watch the ASCII portrait materialize and come alive.
+5. Move or tap across the canvas to create ripples and watch the eyes blink and follow you.
 
 ---
 
@@ -87,67 +95,77 @@ It also includes a built-in zero-dependency Node.js generator (`generate-portrai
 
 ```text
 Living-ASCII-Portrait/
-├── index.html            # Main HTML entry point & canvas host
-├── styles.css            # Full-screen pure black canvas styling
-├── wallpaper.js          # 60 FPS real-time ASCII simulation & renderer
-├── portrait-data.js      # Pre-generated ASCII grid & region data
-├── generate-portrait.js  # Zero-dependency Node.js generator script
-└── source.png            # Your source portrait image (8-bit PNG)
+├── index.html            # Main HTML entry point, 3D envelope intro, audio & canvas host
+├── styles.css            # Monochrome 3D envelope, sound toggle & responsive 100dvh styling
+├── wallpaper.js          # 60 FPS real-time ASCII simulation, renderer, envelope & HLS audio
+├── portrait-data.js      # Pre-generated ASCII grid, face/eye coordinates & region data
+├── generate-portrait.js  # AI MediaPipe FaceMesh + Iris PNG-to-ASCII generator script
+├── audio/                # HLS audio stream (playlist.m3u8 + segment*.ts)
+├── public/               # Static assets (banner.jpg)
+├── package.json          # Generator dependencies (@vladmandic/human, tfjs, tfjs-backend-wasm)
+├── vercel.json           # Vercel static hosting & HLS MIME/CORS header config
+├── .gitignore            # Ignores source.png and node_modules/
+└── source.png            # Your local source portrait image (8-bit PNG, gitignored)
 ```
 
 ---
 
 ## 🖼️ How to Use Your Own Image
 
-Follow these simple steps to replace the portrait with your own photo:
+Follow these steps to replace the portrait with your own photo:
 
-### 1. Prepare Your Image
+### 1. Install Generator Dependencies (First Time Only)
+
+```bash
+npm install
+```
+
+### 2. Prepare Your Image
 
 1. Choose the portrait photo you want to use (a transparent PNG cutout gives the cleanest look on the black canvas).
-2. Rename it to `source.png` and replace the existing `source.png` in this folder.
+2. Save it as `source.png` in the project root folder.
 
-### 2. Regenerate Portrait Data
-
-Open a terminal in the project folder and run:
+### 3. Regenerate Portrait Data
 
 ```bash
 node generate-portrait.js
 ```
 
-This automatically reads `source.png` and generates a fresh `portrait-data.js` with updated grid cells, luminance mapping, and face/eye/hair regions.
+*(or `npm run generate`)*
+
+This runs offline AI MediaPipe FaceMesh + Iris detection on `source.png` and writes an updated `portrait-data.js` with exact eye positions, face center, and ASCII grid cells.
 
 *(Optional: Pass custom filenames with `node generate-portrait.js custom.png portrait-data.js`.)*
 
-### 3. Run the Project
+### 4. Run the Project Locally
 
-1. Open the folder in **Visual Studio Code**.
-2. Install the **Live Server** extension (if not already installed).
-3. Right-click `index.html` → select **Open with Live Server**.
-4. Enjoy your Living ASCII Portrait in the browser!
+Because HLS audio (`audio/playlist.m3u8`) uses HTTP fetch, launch with a local static server rather than `file://`:
+
+```bash
+npx serve .
+```
+
+Or open `index.html` with **VS Code Live Server**.
 
 ---
 
 ## ⚡ Getting Started
 
-Follow these steps to run the project locally.
-
 ### Clone Repository
 
 ```bash
 git clone https://github.com/AmitDas4321/Living-ASCII-Portrait.git
-
 cd Living-ASCII-Portrait
 ```
 
-### Generate Portrait Data (Optional — Required When Changing `source.png`)
+### Install & Generate (When Updating `source.png`)
 
 ```bash
-node generate-portrait.js
+npm install
+npm run generate
 ```
 
 ### Launch Locally
-
-Open `index.html` with **VS Code Live Server** or any local static server:
 
 ```bash
 npx serve .
@@ -157,61 +175,42 @@ npx serve .
 
 ## 🏗️ Tech Stack
 
-The technologies used in this project include:
-
 ### Frontend
 - HTML5 Canvas (2D + Offscreen Bloom Pass)
-- CSS3
+- CSS3 (3D Transforms, `100dvh`, Glassmorphic Controls)
 - Vanilla JavaScript (ES6+ & Typed Arrays)
+- `hls.js` + Native Safari HLS Audio Streaming
 
-### Tooling & Generator
-- Node.js (Built-in `fs` & `zlib` — Zero External Dependencies)
-- Visual Studio Code & Live Server
-- Git & GitHub
-
----
-
-## 🎯 Project Objectives
-
-- Create a cinematic, 60 FPS generative ASCII portrait purely on HTML5 Canvas.
-- Combine region-aware animation layers (eyes, hair, breathing, cursor physics).
-- Keep the entire runtime and image-to-ASCII pipeline 100% dependency-free.
-- Deliver a smooth, responsive, interactive visual experience on any screen size.
+### Generator & AI Tooling
+- Node.js (Built-in `fs` & `zlib` PNG Decoder)
+- `@vladmandic/human` (Offline MediaPipe BlazeFace + 468-Point FaceMesh + Iris)
+- `@tensorflow/tfjs` & `@tensorflow/tfjs-backend-wasm`
 
 ---
 
 ## 🚀 Deployment
 
-The project is completely static and can be deployed effortlessly on:
+The site itself is 100% static (all AI processing runs locally during generation, and the browser only loads `portrait-data.js`). Deploy effortlessly on:
 
-- Vercel
+- **Vercel** (recommended — pre-configured via `vercel.json`)
 - Netlify
 - GitHub Pages
 
 ### Vercel Deployment
 
-1. Push your project (including the generated `portrait-data.js`) to GitHub.
-2. Open Vercel and import the repository.
-3. No build command is required — deploy directly as a static site.
+1. Push your project (including `portrait-data.js`, `audio/`, and `vercel.json`) to GitHub (`source.png` and `node_modules/` are automatically ignored via `.gitignore`).
+2. Import the repository in Vercel.
+3. `vercel.json` automatically configures `outputDirectory: "."`, skips unnecessary installs/builds, and sets proper `.m3u8` / `.ts` headers for HLS audio.
 4. Click **Deploy**.
 
 ---
 
 ## ⚠️ Best Practices
 
-- Keep all project files inside the same folder.
-- Do not rename `index.html`, `wallpaper.js`, `styles.css`, `portrait-data.js`, or `generate-portrait.js`.
+- Keep all project files inside the same folder and do not rename `index.html`, `wallpaper.js`, `styles.css`, `portrait-data.js`, or `generate-portrait.js`.
 - Always use an 8-bit non-interlaced PNG for `source.png` (transparent background recommended).
 - Re-run `node generate-portrait.js` every time you replace `source.png`.
-- Test across desktop and mobile viewports for smooth framing.
-
----
-
-## ❤️ Why This Project?
-
-ASCII art blends retro terminal aesthetics with modern interactive graphics.
-
-**Living ASCII Portrait** explores how lightweight math, spring-damper physics, typed arrays, and Canvas 2D rendering can turn a static portrait into an expressive, living digital artwork—without needing heavy frameworks or external libraries.
+- Serve over HTTP/HTTPS (Live Server, `npx serve`, or Vercel) so HLS audio segments load cleanly.
 
 ---
 
