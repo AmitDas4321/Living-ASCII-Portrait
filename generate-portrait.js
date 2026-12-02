@@ -20,7 +20,7 @@ const OUTPUT_FILE = process.argv[3] || path.join(__dirname, 'portrait-data.js');
 
 // Grid & coordinate system tuned for wallpaper.js
 const SRC_W = 1024;
-const TARGET_COLS = 240;
+const TARGET_COLS = 340;
 const CHAR_ASPECT = 0.60; // Monospace glyph width / height ratio
 
 // Matches LID_SKIN_RAMP = [4, 6, 7, 8, 9, 12, 13, 14, 15] in wallpaper.js
@@ -161,14 +161,19 @@ function clamp(v, lo, hi) {
 }
 
 function isSkinRGB(r, g, b) {
-  // Broad skin-tone classifier (works across light to deep skin tones)
+  // Skin-tone classifier using RGB + YCbCr bounds (works across light to deep skin tones
+  // while rejecting highly saturated orange/red clothing)
   if (r < 60 || g < 35 || b < 20) return false;
   if (r <= g || r <= b) return false;
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   if (max - min < 15) return false;
-  if (r - g < 8) return false;
+  if (r - g < 6) return false;
   if (g < b * 0.85) return false;
+  if (r / Math.max(1, g) > 1.72) return false;
+  const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+  const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+  if (cb < 77 || cb > 127 || cr < 133 || cr > 173) return false;
   return true;
 }
 
@@ -216,33 +221,96 @@ function generate() {
   }
 
   const fgH = Math.max(1, maxY - minY);
-  const headSearchMaxY = Math.min(imgH - 1, Math.round(minY + fgH * 0.34));
+  const headSearchMaxY = Math.min(imgH - 1, Math.round(minY + fgH * 0.36));
 
-  // Locate skin pixels in upper 34% of foreground (head only) to find face center & size
-  let skinSumX = 0, skinSumY = 0, skinCnt = 0;
-  let skinMinX = imgW, skinMaxX = 0, skinMinY = imgH, skinMaxY = 0;
+  // Locate skin rows in upper 36% of foreground and isolate the face oval (excluding neck/shoulders)
+  const searchH = headSearchMaxY - minY + 1;
+  const rowSkinCnt = new Int32Array(searchH);
+  const rowSkinSumX = new Float64Array(searchH);
   for (let y = minY; y <= headSearchMaxY; y++) {
+    let cnt = 0, sx = 0;
     for (let x = minX; x <= maxX; x++) {
       if (!isForeground(x, y)) continue;
       const p = (y * imgW + x) * 4;
       if (isSkinRGB(rgba[p], rgba[p + 1], rgba[p + 2])) {
-        skinSumX += x;
-        skinSumY += y;
-        skinCnt++;
-        if (x < skinMinX) skinMinX = x;
-        if (x > skinMaxX) skinMaxX = x;
-        if (y < skinMinY) skinMinY = y;
-        if (y > skinMaxY) skinMaxY = y;
+        cnt++;
+        sx += x;
       }
+    }
+    rowSkinCnt[y - minY] = cnt;
+    rowSkinSumX[y - minY] = sx;
+  }
+
+  // Smooth horizontal skin width profile to ignore eye/brow/mouth dips
+  const smoothCnt = new Float64Array(searchH);
+  for (let i = 0; i < searchH; i++) {
+    let s = 0, n = 0;
+    for (let k = -2; k <= 2; k++) {
+      const j = i + k;
+      if (j >= 0 && j < searchH) { s += rowSkinCnt[j]; n++; }
+    }
+    smoothCnt[i] = s / n;
+  }
+
+  // Find the first substantial face peak (cheeks/forehead)
+  let peakIdx = -1, peakVal = 0;
+  for (let i = 0; i < searchH; i++) {
+    if (smoothCnt[i] > peakVal) {
+      peakVal = smoothCnt[i];
+      peakIdx = i;
+    }
+    // Stop once we've clearly passed the face into a narrower neck region
+    if (peakVal >= 12 && smoothCnt[i] < peakVal * 0.55 && i > peakIdx + 6) {
+      break;
     }
   }
 
   let faceCxPx, faceCyPx, faceRxPx, faceRyPx;
-  if (skinCnt > 100) {
-    faceCxPx = skinSumX / skinCnt;
-    faceCyPx = skinSumY / skinCnt;
-    faceRxPx = Math.max(20, (skinMaxX - skinMinX) * 0.48);
-    faceRyPx = Math.max(24, (skinMaxY - skinMinY) * 0.48);
+  if (peakIdx >= 0 && peakVal >= 10) {
+    // Walk up from peak to forehead top
+    let faceTopI = peakIdx;
+    while (faceTopI > 0 && smoothCnt[faceTopI - 1] >= peakVal * 0.25) faceTopI--;
+    // Walk down from peak to chin/neck pinch
+    let faceBotI = peakIdx;
+    const maxFaceH = Math.round(peakVal * 1.55);
+    while (
+      faceBotI < searchH - 1 &&
+      smoothCnt[faceBotI + 1] >= peakVal * 0.56 &&
+      (faceBotI - faceTopI) < maxFaceH
+    ) {
+      faceBotI++;
+    }
+
+    const faceTopY = minY + faceTopI;
+    const faceBotY = minY + faceBotI;
+    const approxCx = rowSkinCnt[peakIdx] > 0 ? rowSkinSumX[peakIdx] / rowSkinCnt[peakIdx] : (minX + maxX) * 0.5;
+    const halfBandX = Math.max(24, peakVal * 0.9);
+
+    const xs = [];
+    for (let y = faceTopY; y <= faceBotY; y++) {
+      for (let x = Math.max(minX, Math.floor(approxCx - halfBandX)); x <= Math.min(maxX, Math.ceil(approxCx + halfBandX)); x++) {
+        if (!isForeground(x, y)) continue;
+        const p = (y * imgW + x) * 4;
+        if (isSkinRGB(rgba[p], rgba[p + 1], rgba[p + 2])) {
+          xs.push(x);
+        }
+      }
+    }
+
+    if (xs.length > 80) {
+      xs.sort((a, b) => a - b);
+      const p04 = xs[Math.floor(xs.length * 0.04)];
+      const p96 = xs[Math.floor(xs.length * 0.96)];
+      faceCxPx = (p04 + p96) * 0.5;
+      faceCyPx = (faceTopY + faceBotY) * 0.5;
+      faceRxPx = Math.max(14, (p96 - p04) * 0.52);
+      faceRyPx = Math.max(18, (faceBotY - faceTopY) * 0.50);
+    } else {
+      faceCxPx = approxCx;
+      faceCyPx = (faceTopY + faceBotY) * 0.5;
+      faceRxPx = Math.max(14, peakVal * 0.52);
+      faceRyPx = Math.max(18, (faceBotY - faceTopY) * 0.50);
+    }
   } else {
     // Fallback heuristic if monochrome/grayscale image
     faceCxPx = (minX + maxX) * 0.5;
@@ -251,59 +319,144 @@ function generate() {
     faceRyPx = fgH * 0.14;
   }
 
-  // Refine eye centers by finding darkest localized clusters strictly inside the face interior
-  function findDarkestInBox(x0, y0, x1, y1) {
-    let bestX = (x0 + x1) * 0.5;
-    let bestY = (y0 + y1) * 0.5;
-    let bestScore = Infinity;
-    const rx0 = clamp(Math.round(x0), 4, imgW - 5);
-    const rx1 = clamp(Math.round(x1), 4, imgW - 5);
-    const ry0 = clamp(Math.round(y0), 4, imgH - 5);
-    const ry1 = clamp(Math.round(y1), 4, imgH - 5);
+  // Helper: pixel luminance at (x, y)
+  function lumAt(x, y) {
+    const p = (y * imgW + x) * 4;
+    return 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+  }
 
+  // Score eye candidates using local eye-socket darkness + contrast against bright lower-eyelid/cheek skin
+  // (naturally rejects eyebrows, which have dark eye sockets below them instead of bright cheek skin)
+  function scoreEyeCandidates(x0, y0, x1, y1) {
+    const rx = Math.max(2, Math.round(faceRxPx * 0.14));
+    const ry = Math.max(1, Math.round(faceRyPx * 0.07));
+    const rx0 = clamp(Math.round(x0), rx + 2, imgW - rx - 3);
+    const rx1 = clamp(Math.round(x1), rx + 2, imgW - rx - 3);
+    const ry0 = clamp(Math.round(y0), ry + 4, imgH - ry - 6);
+    const ry1 = clamp(Math.round(y1), ry + 4, imgH - ry - 6);
+
+    const candidates = [];
     for (let y = ry0; y <= ry1; y++) {
       for (let x = rx0; x <= rx1; x++) {
-        // Ensure point is well inside the face oval (not hair on the temple/forehead edge)
-        const ex = (x - faceCxPx) / (faceRxPx * 0.85);
-        const ey = (y - faceCyPx) / (faceRyPx * 0.85);
-        if (ex * ex + ey * ey > 0.88) continue;
+        // Must sit cleanly inside the face oval
+        const ex = (x - faceCxPx) / (faceRxPx * 0.92);
+        const ey = (y - faceCyPx) / (faceRyPx * 0.92);
+        if (ex * ex + ey * ey > 0.85) continue;
 
-        // 5x5 average luminance
-        let sum = 0, cnt = 0;
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
+        let eyeSum = 0, eyeCnt = 0;
+        for (let dy = -ry; dy <= ry; dy++) {
+          for (let dx = -rx; dx <= rx; dx++) {
+            if ((dx * dx) / (rx * rx + 0.5) + (dy * dy) / (ry * ry + 0.5) > 1.0) continue;
             const p = ((y + dy) * imgW + (x + dx)) * 4;
             if (rgba[p + 3] < 90) continue;
-            sum += 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
-            cnt++;
+            eyeSum += 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+            eyeCnt++;
           }
         }
-        if (cnt > 18) {
-          const avg = sum / cnt;
-          if (avg < bestScore) {
-            bestScore = avg;
-            bestX = x;
-            bestY = y;
+        if (eyeCnt < 4) continue;
+        const eyeAvg = eyeSum / eyeCnt;
+
+        // Average skin luminance directly below the eye (lower lid / upper cheek)
+        let belowSum = 0, belowCnt = 0;
+        const byStart = y + ry + 2;
+        const byEnd = Math.min(imgH - 1, y + ry + Math.max(4, Math.round(faceRyPx * 0.16)));
+        for (let by = byStart; by <= byEnd; by++) {
+          for (let dx = -rx; dx <= rx; dx++) {
+            const p = (by * imgW + (x + dx)) * 4;
+            if (rgba[p + 3] < 90) continue;
+            belowSum += 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+            belowCnt++;
           }
         }
+        if (belowCnt < 3) continue;
+        const belowAvg = belowSum / belowCnt;
+
+        const contrastBelow = belowAvg - eyeAvg;
+        const score = contrastBelow * 0.85 + (255 - eyeAvg) * 0.55;
+        candidates.push({ x, y, score, eyeAvg });
       }
     }
-    return { x: bestX, y: bestY };
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates.slice(0, 45);
+  }
+
+  // Refine an eye peak to the darkness-weighted centroid of its iris/pupil cluster
+  function refineEyeCentroid(cx, cy) {
+    const rx = Math.max(3, Math.round(faceRxPx * 0.18));
+    const ry = Math.max(2, Math.round(faceRyPx * 0.10));
+    let maxLum = 0;
+    for (let dy = -ry; dy <= ry; dy++) {
+      for (let dx = -rx; dx <= rx; dx++) {
+        const px = clamp(Math.round(cx + dx), 0, imgW - 1);
+        const py = clamp(Math.round(cy + dy), 0, imgH - 1);
+        const l = lumAt(px, py);
+        if (l > maxLum) maxLum = l;
+      }
+    }
+    let wSum = 0, wx = 0, wy = 0;
+    for (let dy = -ry; dy <= ry; dy++) {
+      for (let dx = -rx; dx <= rx; dx++) {
+        const px = clamp(Math.round(cx + dx), 0, imgW - 1);
+        const py = clamp(Math.round(cy + dy), 0, imgH - 1);
+        const p = (py * imgW + px) * 4;
+        if (rgba[p + 3] < 90) continue;
+        const l = lumAt(px, py);
+        const dark = Math.max(0, maxLum - l);
+        const w = dark * dark;
+        wSum += w;
+        wx += px * w;
+        wy += py * w;
+      }
+    }
+    return wSum > 0 ? { x: wx / wSum, y: wy / wSum } : { x: cx, y: cy };
   }
 
   const eyeYMin = faceCyPx - faceRyPx * 0.34;
-  const eyeYMax = faceCyPx + faceRyPx * 0.10;
-  const leftEyePx = findDarkestInBox(
-    faceCxPx - faceRxPx * 0.56, eyeYMin,
-    faceCxPx - faceRxPx * 0.14, eyeYMax
+  const eyeYMax = faceCyPx + faceRyPx * 0.08;
+  const leftCands = scoreEyeCandidates(
+    faceCxPx - faceRxPx * 0.72, eyeYMin,
+    faceCxPx - faceRxPx * 0.20, eyeYMax
   );
-  const rightEyePx = findDarkestInBox(
-    faceCxPx + faceRxPx * 0.14, eyeYMin,
-    faceCxPx + faceRxPx * 0.56, eyeYMax
+  const rightCands = scoreEyeCandidates(
+    faceCxPx + faceRxPx * 0.20, eyeYMin,
+    faceCxPx + faceRxPx * 0.72, eyeYMax
   );
 
-  const eyeRxPx = Math.max(5, faceRxPx * 0.21);
-  const eyeRyPx = Math.max(3.5, faceRyPx * 0.11);
+  let leftEyePx = { x: faceCxPx - faceRxPx * 0.45, y: faceCyPx - faceRyPx * 0.12 };
+  let rightEyePx = { x: faceCxPx + faceRxPx * 0.45, y: faceCyPx - faceRyPx * 0.12 };
+
+  if (leftCands.length > 0 && rightCands.length > 0) {
+    let bestPairScore = -Infinity;
+    let bestL = leftCands[0];
+    let bestR = rightCands[0];
+    const maxDy = Math.max(4, faceRyPx * 0.18);
+    const minIod = faceRxPx * 0.72;
+    const maxIod = faceRxPx * 1.42;
+
+    for (const lc of leftCands) {
+      for (const rc of rightCands) {
+        const iod = rc.x - lc.x;
+        if (iod < minIod || iod > maxIod) continue;
+        const dy = Math.abs(lc.y - rc.y);
+        if (dy > maxDy) continue;
+        const midErr = Math.abs(((lc.x + rc.x) * 0.5) - faceCxPx);
+        if (midErr > faceRxPx * 0.30) continue;
+
+        const pairScore = lc.score + rc.score - dy * 4.5 - midErr * 0.5;
+        if (pairScore > bestPairScore) {
+          bestPairScore = pairScore;
+          bestL = lc;
+          bestR = rc;
+        }
+      }
+    }
+    leftEyePx = refineEyeCentroid(bestL.x, bestL.y);
+    rightEyePx = refineEyeCentroid(bestR.x, bestR.y);
+  }
+
+  const iodPx = Math.max(12, Math.hypot(rightEyePx.x - leftEyePx.x, rightEyePx.y - leftEyePx.y));
+  const eyeRxPx = Math.max(6.5, iodPx * 0.36);
+  const eyeRyPx = Math.max(5.0, iodPx * 0.25);
 
   // 2. Compute grid dimensions & virtual portrait dimensions
   const srcW = SRC_W;

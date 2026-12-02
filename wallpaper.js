@@ -339,7 +339,7 @@
     blink: 0,               // 0 = fully open, 1 = fully closed
     blinkState: 'idle',     // 'idle' | 'closing' | 'hold' | 'opening'
     blinkTimer: 0,
-    nextBlinkIn: 6.25,      // First natural blink right near end of 2-second reveal!
+    nextBlinkIn: 5.8,       // First natural blink right after 5s materialization
     doubleBlinkPending: false,
     forcedBlink: null,      // Optional inspection override
 
@@ -364,7 +364,7 @@
             this.blinkTimer = 0;
           }
         } else if (this.blinkState === 'closing') {
-          const closeDur = 0.078;
+          const closeDur = 0.085;
           this.blinkTimer += dt;
           const p = clamp(this.blinkTimer / closeDur, 0, 1);
           // Natural smooth ease-in acceleration of upper eyelid
@@ -375,7 +375,7 @@
             this.blinkTimer = 0;
           }
         } else if (this.blinkState === 'hold') {
-          const holdDur = 0.036;
+          const holdDur = 0.055;
           this.blinkTimer += dt;
           this.blink = 1;
           if (this.blinkTimer >= holdDur) {
@@ -383,7 +383,7 @@
             this.blinkTimer = 0;
           }
         } else if (this.blinkState === 'opening') {
-          const openDur = 0.145;
+          const openDur = 0.155;
           this.blinkTimer += dt;
           const p = clamp(this.blinkTimer / openDur, 0, 1);
           // Smooth silky reopen ease-out
@@ -396,9 +396,9 @@
               this.doubleBlinkPending = false;
               this.nextBlinkIn = 0.19 + Math.random() * 0.11;
             } else {
-              // Natural irregular human blink interval (2.7s – 6.4s)
-              this.nextBlinkIn = 2.7 + Math.random() * 3.7;
-              this.doubleBlinkPending = Math.random() < 0.17;
+              // Natural irregular human blink interval (2.5s – 5.2s)
+              this.nextBlinkIn = 2.5 + Math.random() * 2.7;
+              this.doubleBlinkPending = Math.random() < 0.2;
             }
           }
         }
@@ -443,25 +443,26 @@
       const b = this.blink;
 
       // Curved almond eyelid sweep boundaries (gently curved downward crescent at closed)
-      const lidTop = -1.06 + b * 1.76; // sweeps smoothly top -> lower-middle crescent
+      const lidTop = -1.06 + b * 1.54 + 0.10 * (1 - u * u) * b; // sweeps smoothly top -> curved lower-middle crescent
       const lidBot =  1.06 - b * 0.18; // subtle natural lower-lid rise
+      const lashHalfBand = 0.34;
 
       // Smooth rounded eyelid dome shading: brighter at center-lower dome, softly shaded at corners & upper crease
       const dome = Math.cos(u * 1.25) * 34 + Math.sin((v + 0.55) * 1.25) * 24;
-      const creaseShadow = smoothstep(-0.35, -1.0, v) * 36;
-      const microTex = (seedA[i] - 0.5) * 14;
-      const lidSkinLum = clamp(154 + dome - creaseShadow + microTex, 68, 212);
+      const creaseShadow = smoothstep(-0.35, -1.0, v) * 32;
+      const microTex = (seedA[i] - 0.5) * 12;
+      const lidSkinLum = clamp(166 + dome - creaseShadow + microTex, 78, 224);
 
       // 1) Covered by descending upper eyelid
-      if (v < lidTop - 0.19) {
+      if (v < lidTop - lashHalfBand) {
         return { lum: lidSkinLum, shimmer: 0, isLidSkin: true };
       }
 
       // 2) Graceful dark eyelash crescent along the moving eyelid edge
-      if (b > 0.05 && v <= lidTop + 0.18) {
-        const edgeDist = Math.abs(v - lidTop) / 0.185;
+      if (b > 0.05 && v <= lidTop + lashHalfBand) {
+        const edgeDist = Math.abs(v - lidTop) / lashHalfBand;
         // Crisp dark lash arc that preserves the natural almond eye curve when closed
-        const lashLum = 8 + edgeDist * edgeDist * 42;
+        const lashLum = 8 + edgeDist * edgeDist * 34;
         return { lum: lashLum, shimmer: 0, isLidSkin: false };
       }
 
