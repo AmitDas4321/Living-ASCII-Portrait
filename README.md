@@ -1,7 +1,7 @@
 # 🎨 Living ASCII Portrait
 
 <p align="center">
-  <img src="./source.png" alt="Living ASCII Portrait Banner" width="600">
+  <img src="./public/banner.jpg" alt="Living ASCII Portrait Banner" width="600">
 </p>
 
 <p align="center">
