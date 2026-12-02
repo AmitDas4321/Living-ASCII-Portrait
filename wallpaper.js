@@ -118,6 +118,12 @@
   // Outer hair edge indices for stray drifting hair characters
   const hairEdgeIndices = [];
 
+  // Active portrait bounding box in virtual portrait coordinates (auto-adapts to any source image)
+  let portraitMinX = SRC_W;
+  let portraitMaxX = 0;
+  let portraitMinY = SRC_H;
+  let portraitMaxY = 0;
+
   for (let i = 0; i < N; i++) {
     const cell = rawCells[i];
     const col = cell[0];
@@ -131,8 +137,14 @@
     const uOrEdge = cell[8];
     const vInt    = cell[9];
 
-    baseX[i]      = (col + 0.5) * CELL_W;
-    baseY[i]      = (row + 0.5) * CELL_H;
+    const cxPos   = (col + 0.5) * CELL_W;
+    const cyPos   = (row + 0.5) * CELL_H;
+    baseX[i]      = cxPos;
+    baseY[i]      = cyPos;
+    if (cxPos < portraitMinX) portraitMinX = cxPos;
+    if (cxPos > portraitMaxX) portraitMaxX = cxPos;
+    if (cyPos < portraitMinY) portraitMinY = cyPos;
+    if (cyPos > portraitMaxY) portraitMaxY = cyPos;
     baseIdx[i]    = idx;
     baseLum[i]    = lum;
     regionArr[i]  = reg;
@@ -169,6 +181,11 @@
     // ~24% of characters briefly hover/float before locking softly into place
     floatHold[i]  = r3 > 0.76 ? (0.14 + (r3 - 0.76) * 0.72) : 0;
   }
+
+  const portraitW = Math.max(1, portraitMaxX - portraitMinX);
+  const portraitH = Math.max(1, portraitMaxY - portraitMinY);
+  const portraitCx = (portraitMinX + portraitMaxX) * 0.5;
+  const portraitBottomAnchored = portraitMaxY >= SRC_H * 0.90;
 
   // Pre-allocated bucket draw buffers for main pass (zero per-frame GC)
   const bucketChar = Array.from({ length: BUCKETS }, () => new Uint8Array(N));
@@ -212,26 +229,38 @@
       glowCanvas.width = Math.max(1, Math.round(vw * 0.28));
       glowCanvas.height = Math.max(1, Math.round(vh * 0.28));
 
-      // Compute seamless full-screen base framing:
-      // Portrait occupies x: 294..1024 (730px wide) with dramatic black space on left.
-      // Anchor bottom-right cleanly on standard widescreen laptops so right shoulder never floats.
+      // Compute seamless full-screen base framing for desktop, tablet, and mobile:
       const aspect = vw / Math.max(1, vh);
       if (aspect >= 1.28) {
         const sH = vh / SRC_H;
         const sW = vw / SRC_W;
         this.baseScale = Math.max(sH, sW);
-        // Ensure active portrait width (x: 290..1024) always fits horizontally
-        const activeWidth = (SRC_W - 285) * this.baseScale;
-        if (activeWidth > vw * 0.96) {
-          this.baseScale = (vw * 0.96) / (SRC_W - 285);
+        // Ensure active portrait width always fits horizontally
+        const activeWidth = portraitW * this.baseScale;
+        if (activeWidth > vw * 0.94) {
+          this.baseScale = (vw * 0.94) / portraitW;
         }
-        this.baseOffsetX = vw - SRC_W * this.baseScale;
-        this.baseOffsetY = vh - SRC_H * this.baseScale;
+        // Center horizontally if subject isn't flush-right, otherwise anchor cleanly
+        if (portraitMaxX < SRC_W * 0.92) {
+          this.baseOffsetX = vw * 0.5 - portraitCx * this.baseScale;
+        } else {
+          this.baseOffsetX = vw - SRC_W * this.baseScale;
+        }
+        this.baseOffsetY = portraitBottomAnchored
+          ? vh - portraitMaxY * this.baseScale
+          : (vh - portraitH * this.baseScale) * 0.5 - portraitMinY * this.baseScale;
       } else {
-        // Narrow / tall screens: frame the active portrait cleanly
-        this.baseScale = Math.min(vw / (SRC_W - 270), vh / SRC_H);
-        this.baseOffsetX = vw - SRC_W * this.baseScale;
-        this.baseOffsetY = (vh - SRC_H * this.baseScale) * 0.5;
+        // Mobile / narrow / tall screens: scale directly to the actual subject bounds
+        const maxWFrac = aspect < 0.75 ? 0.96 : 0.90;
+        const maxHFrac = aspect < 0.75 ? 0.88 : 0.90;
+        this.baseScale = Math.min((vw * maxWFrac) / portraitW, (vh * maxHFrac) / portraitH);
+        this.baseOffsetX = vw * 0.5 - portraitCx * this.baseScale;
+        if (portraitBottomAnchored) {
+          // Flush with bottom edge so cropped torso/saree never floats in mid-air
+          this.baseOffsetY = vh - portraitMaxY * this.baseScale;
+        } else {
+          this.baseOffsetY = (vh - portraitH * this.baseScale) * 0.52 - portraitMinY * this.baseScale;
+        }
       }
     },
 
@@ -240,31 +269,36 @@
       const zp = smootherstep(REVEAL_END, ZOOM_END, elapsed);
       this.zoomProgress = zp;
 
-      // Target close-up framing: eyes, bindi, nose, smile, upper mehendi hand & flowing side hair
-      const desiredCloseHeight = 325; // portrait units spanning crown-hair to chin/upper-hand
-      const desiredCloseWidth  = 465; // portrait units spanning left waves to right waves
-      const closeScale = Math.min(vh / desiredCloseHeight, vw / desiredCloseWidth);
-      const targetScale = this.baseScale * FACE_ZOOM_FACTOR;
+      const isMobile = vw < vh;
+      const zoomFactor = isMobile ? Math.min(FACE_ZOOM_FACTOR, 1.28) : FACE_ZOOM_FACTOR;
+      const targetScale = this.baseScale * zoomFactor;
 
       // Subtle living micro-breathing drift after zoom settles (never resets to black)
       const postZoom = smoothstep(ZOOM_END, ZOOM_END + 2.5, elapsed);
       const breathZoom = postZoom * (Math.sin((elapsed - ZOOM_END) * 0.34) * 0.022);
-      const breathPanX = postZoom * (Math.sin((elapsed - ZOOM_END) * 0.23) * 4.5);
-      const breathPanY = postZoom * (Math.cos((elapsed - ZOOM_END) * 0.29) * 3.0);
+      const breathPanX = postZoom * (Math.sin((elapsed - ZOOM_END) * 0.23) * (isMobile ? 2.5 : 4.5));
+      const breathPanY = postZoom * (Math.cos((elapsed - ZOOM_END) * 0.29) * (isMobile ? 2.0 : 3.0));
 
-      // Focus point in portrait coordinates: eyes/bindi/nose/smile slightly centered
-      const focusX = FACE_CX - 14 + breathPanX;
+      // Focus point in portrait coordinates: eyes/bindi/nose/smile centered
+      const focusX = (isMobile ? FACE_CX : FACE_CX - 14) + breathPanX;
       const focusY = FACE_CY + 6 + breathPanY;
 
       const curScale = this.baseScale + (targetScale - this.baseScale) * zp;
       const finalScale = curScale * (1 + breathZoom);
 
-      const closeOffsetX = vw * 0.515 - focusX * finalScale;
-      const closeOffsetY = vh * 0.495 - focusY * finalScale;
+      const closeOffsetX = (isMobile ? vw * 0.5 : vw * 0.515) - focusX * finalScale;
+      let closeOffsetY = (isMobile ? vh * 0.38 : vh * 0.495) - focusY * finalScale;
 
-      // Smoothly interpolate full-portrait anchor to face-centered close-up anchor
-      const baseXScaled = vw - SRC_W * finalScale;
-      const baseYScaled = this.baseOffsetY + (this.baseScale - finalScale) * (SRC_H * 0.5);
+      if (isMobile) {
+        // Keep head inside top safe area and prevent bottom-anchored portrait from lifting off bottom edge
+        const minForHead = vh * 0.06 - portraitMinY * finalScale;
+        if (portraitBottomAnchored) {
+          const minForBottom = vh - portraitMaxY * finalScale;
+          closeOffsetY = Math.max(closeOffsetY, minForHead, minForBottom);
+        } else {
+          closeOffsetY = Math.max(closeOffsetY, minForHead);
+        }
+      }
 
       // Exact match at zp = 0
       const startOX = this.baseOffsetX;
@@ -273,8 +307,6 @@
       this.scale = finalScale;
       this.offsetX = startOX + (closeOffsetX - startOX) * zp;
       this.offsetY = startOY + (closeOffsetY - startOY) * zp;
-      void baseXScaled;
-      void baseYScaled;
     },
 
     screenToPortraitX(sx) {
@@ -634,6 +666,10 @@
   // =========================================================================
   camera.resize();
   window.addEventListener('resize', () => camera.resize());
+  window.addEventListener('orientationchange', () => camera.resize());
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => camera.resize());
+  }
 
   let startTime = performance.now();
   let lastTime = startTime;
@@ -1024,7 +1060,7 @@
     ctx.fillRect(0, 0, vw, vh);
 
     // Font size scales dynamically with camera zoom so characters stay razor-sharp during zoom
-    const fontSize = Math.max(5.5, CELL_H * scale * 1.13);
+    const fontSize = Math.max(3.5, CELL_H * scale * 1.13);
     ctx.font = `500 ${fontSize.toFixed(2)}px "SF Mono", "Menlo", "Consolas", "Liberation Mono", "Courier New", monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
