@@ -674,11 +674,20 @@
   let startTime = performance.now();
   let lastTime = startTime;
   let manualElapsed = null;
+  let experienceStarted = false;
 
   function renderFrame(now) {
     const rawDt = (now - lastTime) * 0.001;
     const dt = clamp(rawDt, 0.001, 0.05);
     lastTime = now;
+
+    if (!experienceStarted && manualElapsed === null) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, vw, vh);
+      requestAnimationFrame(renderFrame);
+      return;
+    }
 
     const elapsed = manualElapsed !== null ? manualElapsed : (now - startTime) * 0.001;
 
@@ -1146,27 +1155,31 @@
   }
 
   // =========================================================================
-  // 6. BACKGROUND HLS AUDIO (audio/playlist.m3u8 with autoplay + tap unlock)
+  // 6. ENVELOPE INTRO + BACKGROUND HLS AUDIO (music + portrait start together)
   // =========================================================================
-  (function initBackgroundAudio() {
+  (function initEnvelopeAndAudio() {
+    const overlay = document.getElementById('envelope-overlay');
     const audio = document.getElementById('bg-audio');
     const toggleBtn = document.getElementById('sound-toggle');
-    if (!audio) return;
 
     const AUDIO_SRC = 'audio/playlist.m3u8';
     const TARGET_VOL = 0.85;
     let userMuted = false;
     let fadeRaf = 0;
+    let opened = false;
+    let audioReady = false;
+    let playRequested = false;
 
     function setBtnState(state) {
       if (toggleBtn) toggleBtn.dataset.state = state;
     }
 
     function fadeVolumeIn() {
+      if (!audio) return;
       cancelAnimationFrame(fadeRaf);
       const startVol = audio.volume;
       const t0 = performance.now();
-      const dur = 800;
+      const dur = 900;
       function step(now) {
         const p = clamp((now - t0) / dur, 0, 1);
         audio.volume = startVol + (TARGET_VOL - startVol) * p;
@@ -1177,16 +1190,9 @@
       fadeRaf = requestAnimationFrame(step);
     }
 
-    function removeUnlockListeners() {
-      window.removeEventListener('pointerdown', unlockOnGesture, true);
-      window.removeEventListener('touchstart', unlockOnGesture, true);
-      window.removeEventListener('touchend', unlockOnGesture, true);
-      window.removeEventListener('click', unlockOnGesture, true);
-      window.removeEventListener('keydown', unlockOnGesture, true);
-    }
-
-    function tryPlay() {
-      if (userMuted) return;
+    function playAudioNow() {
+      if (!audio || userMuted) return;
+      playRequested = true;
       audio.muted = false;
       if (audio.paused) audio.volume = 0;
       const playPromise = audio.play();
@@ -1194,39 +1200,53 @@
         playPromise.then(() => {
           fadeVolumeIn();
           setBtnState('playing');
-          removeUnlockListeners();
         }).catch(() => {
-          // Browser blocked unmuted autoplay: start muted immediately so stream buffers in sync,
-          // then unmute automatically on the first user interaction anywhere on the page
-          audio.muted = true;
-          audio.play().catch(() => {});
           setBtnState('muted');
         });
       } else {
         fadeVolumeIn();
         setBtnState('playing');
-        removeUnlockListeners();
       }
     }
 
-    function unlockOnGesture(e) {
-      if (toggleBtn && toggleBtn.contains(e.target)) return;
-      tryPlay();
+    // Preload HLS stream immediately so opening the envelope plays music with zero delay
+    if (audio) {
+      if (window.Hls && window.Hls.isSupported()) {
+        const hls = new window.Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+        });
+        hls.loadSource(AUDIO_SRC);
+        hls.attachMedia(audio);
+        hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+          audioReady = true;
+          if (playRequested && !userMuted) playAudioNow();
+        });
+        hls.on(window.Hls.Events.ERROR, (_, data) => {
+          if (data && data.fatal) {
+            if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+              hls.startLoad();
+            } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+              hls.recoverMediaError();
+            }
+          }
+        });
+      } else {
+        audio.src = AUDIO_SRC;
+        audio.addEventListener('canplay', () => {
+          audioReady = true;
+          if (playRequested && !userMuted && audio.paused) playAudioNow();
+        }, { once: true });
+      }
     }
 
-    window.addEventListener('pointerdown', unlockOnGesture, true);
-    window.addEventListener('touchstart', unlockOnGesture, true);
-    window.addEventListener('touchend', unlockOnGesture, true);
-    window.addEventListener('click', unlockOnGesture, true);
-    window.addEventListener('keydown', unlockOnGesture, true);
-
-    if (toggleBtn) {
+    if (toggleBtn && audio) {
       toggleBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
       toggleBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (audio.paused || audio.muted) {
           userMuted = false;
-          tryPlay();
+          playAudioNow();
         } else {
           userMuted = true;
           cancelAnimationFrame(fadeRaf);
@@ -1236,34 +1256,55 @@
       });
     }
 
-    // Attach HLS stream (hls.js for Chrome/Firefox/Edge/Android, native for Safari/iOS)
-    if (window.Hls && window.Hls.isSupported()) {
-      const hls = new window.Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-      });
-      hls.loadSource(AUDIO_SRC);
-      hls.attachMedia(audio);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
-        tryPlay();
-      });
-      hls.on(window.Hls.Events.ERROR, (_, data) => {
-        if (data && data.fatal) {
-          if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-            hls.startLoad();
-          } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-            hls.recoverMediaError();
-          }
-        }
-      });
-    } else if (audio.canPlayType('application/vnd.apple.mpegurl')) {
-      audio.src = AUDIO_SRC;
-      audio.addEventListener('loadedmetadata', () => tryPlay(), { once: true });
-      tryPlay();
-    } else {
-      audio.src = AUDIO_SRC;
-      tryPlay();
+    function openEnvelope(e) {
+      if (opened) return;
+      if (e) e.stopPropagation();
+      opened = true;
+
+      // 1) Start music immediately inside the trusted tap/click gesture
+      playAudioNow();
+
+      // 2) Trigger 3D envelope open animation (flap opens + letter slides out)
+      if (overlay) {
+        overlay.classList.add('opening');
+      }
+
+      // 3) Begin the main ASCII portrait materialization right as the envelope opens
+      setTimeout(() => {
+        experienceStarted = true;
+        startTime = performance.now();
+        lastTime = startTime;
+      }, 420);
+
+      // 4) Smoothly fade out the envelope overlay and remove it from pointer flow
+      if (overlay) {
+        setTimeout(() => {
+          overlay.classList.add('fade-out');
+        }, 880);
+        setTimeout(() => {
+          overlay.style.display = 'none';
+        }, 1620);
+      }
     }
+
+    // Bypass envelope when automated inspection query ?_t=... is used, or if overlay missing
+    if (!overlay || manualElapsed !== null) {
+      experienceStarted = true;
+      if (overlay) overlay.style.display = 'none';
+      if (audio) setBtnState('muted');
+      return;
+    }
+
+    // Prevent clicks on overlay from spawning canvas ripples underneath
+    overlay.addEventListener('pointerdown', (e) => e.stopPropagation());
+    overlay.addEventListener('click', openEnvelope);
+    overlay.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openEnvelope(e);
+      }
+    });
+    void audioReady;
   })();
 
   requestAnimationFrame(renderFrame);

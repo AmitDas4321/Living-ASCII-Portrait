@@ -9,8 +9,35 @@
 
   <body>
     <canvas id="wallpaper"></canvas>
-    <audio id="bg-audio" autoplay loop playsinline preload="auto"></audio>
-    <button id="sound-toggle" type="button" aria-label="Toggle sound" data-state="muted">
+    <audio id="bg-audio" loop playsinline preload="auto"></audio>
+
+    <div id="envelope-overlay" role="button" tabindex="0" aria-label="Open envelope to start">
+      <div class="envelope-stage">
+        <div class="envelope-card" id="envelope-card">
+          <div class="env-back"></div>
+          <div class="env-letter">
+            <div class="letter-ornament">✦</div>
+            <div class="letter-lines">
+              <span></span>
+              <span></span>
+              <span></span>
+            </div>
+          </div>
+          <div class="env-pocket">
+            <div class="env-fold-left"></div>
+            <div class="env-fold-right"></div>
+            <div class="env-fold-bottom"></div>
+          </div>
+          <div class="env-flap">
+            <div class="env-flap-face"></div>
+          </div>
+          <div class="env-seal" aria-hidden="true"><span>✦</span></div>
+        </div>
+        <p class="envelope-hint">Tap to open</p>
+      </div>
+    </div>
+
+    <button id="sound-toggle" type="button" aria-label="Toggle sound" data-state="hidden">
       <svg class="icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
         <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
