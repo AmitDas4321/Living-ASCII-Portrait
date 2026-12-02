@@ -221,9 +221,10 @@ function generate() {
   }
 
   const fgH = Math.max(1, maxY - minY);
-  const headSearchMaxY = Math.min(imgH - 1, Math.round(minY + fgH * 0.36));
+  // Search upper 72% of foreground so both full-body photos AND close-up headshots are covered
+  const headSearchMaxY = Math.min(imgH - 1, Math.round(minY + fgH * 0.72));
 
-  // Locate skin rows in upper 36% of foreground and isolate the face oval (excluding neck/shoulders)
+  // Locate skin rows in upper foreground and isolate the face oval (excluding neck/shoulders)
   const searchH = headSearchMaxY - minY + 1;
   const rowSkinCnt = new Int32Array(searchH);
   const rowSkinSumX = new Float64Array(searchH);
@@ -260,7 +261,7 @@ function generate() {
       peakIdx = i;
     }
     // Stop once we've clearly passed the face into a narrower neck region
-    if (peakVal >= 12 && smoothCnt[i] < peakVal * 0.55 && i > peakIdx + 6) {
+    if (peakVal >= 12 && smoothCnt[i] < peakVal * 0.64 && i > peakIdx + Math.max(6, Math.round(peakVal * 0.18))) {
       break;
     }
   }
@@ -269,13 +270,13 @@ function generate() {
   if (peakIdx >= 0 && peakVal >= 10) {
     // Walk up from peak to forehead top
     let faceTopI = peakIdx;
-    while (faceTopI > 0 && smoothCnt[faceTopI - 1] >= peakVal * 0.25) faceTopI--;
+    while (faceTopI > 0 && smoothCnt[faceTopI - 1] >= peakVal * 0.28) faceTopI--;
     // Walk down from peak to chin/neck pinch
     let faceBotI = peakIdx;
-    const maxFaceH = Math.round(peakVal * 1.55);
+    const maxFaceH = Math.round(peakVal * 1.38);
     while (
       faceBotI < searchH - 1 &&
-      smoothCnt[faceBotI + 1] >= peakVal * 0.56 &&
+      smoothCnt[faceBotI + 1] >= peakVal * 0.64 &&
       (faceBotI - faceTopI) < maxFaceH
     ) {
       faceBotI++;
@@ -338,10 +339,10 @@ function generate() {
     const candidates = [];
     for (let y = ry0; y <= ry1; y++) {
       for (let x = rx0; x <= rx1; x++) {
-        // Must sit cleanly inside the face oval
-        const ex = (x - faceCxPx) / (faceRxPx * 0.92);
-        const ey = (y - faceCyPx) / (faceRyPx * 0.92);
-        if (ex * ex + ey * ey > 0.85) continue;
+        // Must sit cleanly inside the interior of the face oval (never temple hair)
+        const ex = (x - faceCxPx) / (faceRxPx * 0.84);
+        const ey = (y - faceCyPx) / (faceRyPx * 0.84);
+        if (ex * ex + ey * ey > 0.78) continue;
 
         let eyeSum = 0, eyeCnt = 0;
         for (let dy = -ry; dy <= ry; dy++) {
@@ -357,7 +358,7 @@ function generate() {
         const eyeAvg = eyeSum / eyeCnt;
 
         // Average skin luminance directly below the eye (lower lid / upper cheek)
-        let belowSum = 0, belowCnt = 0;
+        let belowSum = 0, belowCnt = 0, belowSkinCnt = 0;
         const byStart = y + ry + 2;
         const byEnd = Math.min(imgH - 1, y + ry + Math.max(4, Math.round(faceRyPx * 0.16)));
         for (let by = byStart; by <= byEnd; by++) {
@@ -365,14 +366,17 @@ function generate() {
             const p = (by * imgW + (x + dx)) * 4;
             if (rgba[p + 3] < 90) continue;
             belowSum += 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+            if (isSkinRGB(rgba[p], rgba[p + 1], rgba[p + 2])) belowSkinCnt++;
             belowCnt++;
           }
         }
         if (belowCnt < 3) continue;
+        // Require actual cheek skin below the eye (rejects hair / background edges)
+        if (belowSkinCnt < belowCnt * 0.35) continue;
         const belowAvg = belowSum / belowCnt;
 
         const contrastBelow = belowAvg - eyeAvg;
-        const score = contrastBelow * 0.85 + (255 - eyeAvg) * 0.55;
+        const score = contrastBelow * 0.95 + (255 - eyeAvg) * 0.50;
         candidates.push({ x, y, score, eyeAvg });
       }
     }
@@ -455,8 +459,8 @@ function generate() {
   }
 
   const iodPx = Math.max(12, Math.hypot(rightEyePx.x - leftEyePx.x, rightEyePx.y - leftEyePx.y));
-  const eyeRxPx = Math.max(6.5, iodPx * 0.36);
-  const eyeRyPx = Math.max(5.0, iodPx * 0.25);
+  const eyeRxPx = Math.max(6.5, iodPx * 0.27);
+  const eyeRyPx = Math.max(4.8, iodPx * 0.14);
 
   // 2. Compute grid dimensions & virtual portrait dimensions
   const srcW = SRC_W;
