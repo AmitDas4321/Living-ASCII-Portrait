@@ -769,7 +769,7 @@ async function generate() {
     cells,
   };
 
-  const output = `// Auto-generated from ${path.basename(INPUT_FILE)} by generate-portrait.js\nwindow.PORTRAIT_DATA = ${JSON.stringify(portraitData)};\n`;
+  const output = `// Crafted with ❤️ by BlueOrbit Devs\nwindow.PORTRAIT_DATA = ${JSON.stringify(portraitData)};\n`;
   fs.writeFileSync(OUTPUT_FILE, output, 'utf8');
 
   // Print summary
